@@ -2,10 +2,12 @@ package com.lastwave.app.data.generate
 
 import com.lastwave.app.data.local.SessionPreferences
 import com.lastwave.app.data.local.awaitLoadedSession
+import com.lastwave.app.data.local.db.SongPlayStatsDao
 import com.lastwave.app.data.music.InnerTubeMusicApi
 import com.lastwave.app.data.music.YouTubeMusicTrack
 import com.lastwave.app.data.network.LastFmApiService
 import com.lastwave.app.data.ytmusic.YtMusicAuthManager
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -32,6 +34,7 @@ class TasteProfileProvider @Inject constructor(
     private val sessionPreferences: SessionPreferences,
     private val innerTube: InnerTubeMusicApi,
     private val ytMusicAuth: YtMusicAuthManager,
+    private val songPlayStatsDao: SongPlayStatsDao,
 ) {
     private val json = Json { ignoreUnknownKeys = true }
     private val mutex = Mutex()
@@ -128,9 +131,28 @@ class TasteProfileProvider @Inject constructor(
             ytMusicFeedRaw = ytTaste?.feedTracks.orEmpty().map { it.toGeneratedTrack() }
         }
 
-        val hadLastFmTaste = topTracksRaw.isNotEmpty() || recentRaw.isNotEmpty() ||
+        // No Last.fm history: what played on this device beats global charts.
+        if (topTracksRaw.isEmpty() && recentRaw.isEmpty()) {
+            val local = try {
+                LocalListeningTaste.from(
+                    songPlayStatsDao.getAllSince(System.currentTimeMillis() - LocalListeningTaste.WINDOW_DAYS * 86_400_000L),
+                )
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Exception) {
+                null
+            }
+            if (local != null && !local.isEmpty) {
+                topTracksRaw = local.topTracks
+                recentRaw = local.recentTracks
+                topArtistsRaw = local.topArtists
+                topArtistNames = topArtistsRaw.map { it.trim().lowercase() }.toSet()
+            }
+        }
+
+        val hadHistoryTaste = topTracksRaw.isNotEmpty() || recentRaw.isNotEmpty() ||
             topArtistNames.isNotEmpty() || topTags.isNotEmpty()
-        val hasPersonalSignals = hadLastFmTaste || ytMusicRecentRaw.isNotEmpty() ||
+        val hasPersonalSignals = hadHistoryTaste || ytMusicRecentRaw.isNotEmpty() ||
             ytMusicLikedRaw.isNotEmpty() || ytMusicFeedRaw.isNotEmpty()
 
         // Seamless chart seeding fallback if user data is missing or user is a guest
