@@ -16,8 +16,21 @@ jobs:
           distribution: 'temurin'
           cache: gradle
 
+      # Same signing key on every run, so a new build installs over the old
+      # one and the on-device listening history survives the update.
+      - name: Use the personal debug key
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$DEBUG_KEYSTORE_BASE64" ]; then
+            echo "::warning::DEBUG_KEYSTORE_BASE64 secret missing: this APK gets a random key and won't install over the previous one"
+          else
+            mkdir -p ~/.android
+            echo "$DEBUG_KEYSTORE_BASE64" | base64 -d > ~/.android/debug.keystore
+          fi
+
       - name: Radio tests
-        run: chmod +x gradlew && ./gradlew :app:testDebugUnitTest --tests 'com.lastwave.app.playback.AnchoredRadioTest' --tests 'com.lastwave.app.playback.PureRadioQueueTest'
+        run: chmod +x gradlew && ./gradlew :app:testDebugUnitTest --tests 'com.lastwave.app.playback.AnchoredRadioTest' --tests 'com.lastwave.app.playback.PureRadioQueueTest' --tests 'com.lastwave.app.data.generate.LocalListeningTasteTest'
 
       - name: Build debug APK
         run: ./gradlew :app:assembleDebug --stacktrace
